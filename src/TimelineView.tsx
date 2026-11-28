@@ -117,7 +117,7 @@ export function TimelineView({ entries, eras, tags, media, people = [], places =
   }
 
   return <section className="timeline-area">
-    <div className="timeline-heading"><div><span className="eyebrow">CHRONOLOGICAL CANVAS</span><h2>Timeline</h2></div><span>{filtered.length} / {entries.length} moments</span></div>
+    <div className="timeline-heading"><h2>Timeline</h2><span>{filtered.length} / {entries.length} moments</span></div>
     <div className="timeline-controls" aria-label="Timeline navigation">
       <button className="quiet" aria-label="Zoom out" disabled={zoom === 'Entire Life'} onClick={() => zoomTo(stepZoom(zoom, -1))}>−</button>
       <label>Scale<select aria-label="Timeline scale" value={zoom} onChange={event => zoomTo(event.target.value as TimelineZoom)}>{ZOOM_LEVELS.map(level => <option key={level}>{level}</option>)}</select></label>
@@ -142,6 +142,7 @@ export function TimelineView({ entries, eras, tags, media, people = [], places =
       {(['fromYear', 'toYear'] as const).map(key => <label key={key}>{key === 'fromYear' ? 'From year' : 'Through year'}<input type="number" min="1" max="9999" value={filter[key] ?? ''} onChange={event => updateFilter({ [key]: event.target.value ? Number(event.target.value) : undefined })}/></label>)}
       <button className="quiet" onClick={() => { setFilter({}); setRevealed(undefined) }}>Clear filters</button>
     </div></details>
+    <details className="timeline-options"><summary>Timeline options</summary>
     {onSaveBirthDate && <details className="timeline-profile"><summary>Age display · optional birth date</summary><form onSubmit={async event => {
       event.preventDefault(); if (birthDraft && (birthDraft.length !== 10 || calendarDate(birthDraft) === undefined)) { setProfileMessage('Enter a valid birth date.'); return }
       setProfileSaving(true)
@@ -155,6 +156,7 @@ export function TimelineView({ entries, eras, tags, media, people = [], places =
       <input type="range" aria-label="Navigate timeline overview" min={overview.start} max={overview.end} step={86400000} value={position.focus} onChange={event => { setFocus(Number(event.target.value)); setRevealed(undefined) }}/>
     </div>
     <div className="timeline-overview-labels"><span>{timeLabel(extent.start, 'Years')}</span><span>Archive density, not importance · drag or click to navigate</span><span>{timeLabel(extent.end, 'Years')}</span></div>
+    </details>
     <p id="timeline-help" className="timeline-help">Pan horizontally on the background or trackpad; Shift + wheel also pans. Focus the canvas: ← / → pan, + / − zoom. Use Tab and Enter to open memories. {detailed ? 'Drag a card and drop to review its date; nothing moves until confirmed.' : 'Zoom to Months or Days for deliberate date movement.'}</p>
     <div className="timeline-era-bands" style={{ height: Math.max(1, ...bands.map(band => band.lane + 1)) * 38 }} aria-label="Life Era ranges">{bands.map(band => <div className="timeline-era-range" key={band.era.id} style={{ left: band.x, width: band.width, top: band.lane * 38 }}><button style={{ position: 'relative', left: band.labelX - band.x, width: Math.max(130, Math.min(300, band.width)), maxWidth: 'none' }} title={`${band.era.name}: ${band.era.start ?? 'open start'} – ${band.era.end ?? 'open end'}`} onClick={() => jumpEra(band.era.id)}>{band.era.name}</button></div>)}</div>
     <div ref={canvas} className={`explorable-timeline ${dragging && detailed ? 'drop-ready' : ''}`} tabIndex={0} role="region" aria-label="Explorable timeline" aria-describedby="timeline-help"

@@ -215,7 +215,7 @@ export function MemoryEditorView({ entry, data, isNew, onPersist, onDelete, onCl
             <button type="button" className="quiet" onClick={() => updateDraft({ placeIds: [...new Set([...draft.placeIds, suggestedPlace.id])] })}>Add Place</button>
           </div>
         )}
-        <AttachmentPanel mediaIds={draft.mediaIds} onChange={ids => updateDraft({ mediaIds: ids })}/>
+        <AttachmentPanel mediaIds={draft.mediaIds} onChange={ids => updateDraft({ mediaIds: ids })} onUsePhotoDate={eventDate => updateDraft({eventDate})}/>
         <MemoryAssistant entry={draft} data={data} onApply={async next => {
           if (!isNew) await saveDraft()
           session.current.segment++; session.current.source = 'assistantAccepted'

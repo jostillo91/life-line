@@ -18,6 +18,7 @@ import { deleteMemoryWithHistory, saveMemory, undoMemoryDeletion, type MemorySav
 import { mapFocusForMedia, mapFocusForPlace } from './lifeMapDomain'
 import { PrimaryNavigation, type View } from './PrimaryNavigation'
 import { UnsortedMemoriesView } from './UnsortedMemoriesView'
+import { JournalView } from './JournalView'
 import { TimelineView } from './TimelineView'
 import { seed } from './seed'
 import type { Archive, Entry, EventDate, Media, Place } from './types'
@@ -46,7 +47,7 @@ const blank = (overrides: Partial<Entry> = {}): Entry => {
 
 export default function App() {
   const [data, setData] = useState<Archive>({ entries: [], people: [], places: [], tags: [], eras: [] })
-  const [view, setView] = useState<View>('timeline')
+  const [view, setView] = useState<View>('journal')
   const [selected, setSelected] = useState<Entry | null>(null)
   const [historyId, setHistoryId] = useState<string>()
   const [captureOpen,setCaptureOpen] = useState(false)
@@ -154,15 +155,17 @@ export default function App() {
   }
 
   return <main>
-    <header><div><span className="eyebrow">PRIVATE LIFE ARCHIVE</span><h1>Life Line</h1></div><div className="actions"><button className="primary capture-open" title={QUICK_CAPTURE_SHORTCUT} aria-keyshortcuts="Control+Shift+M Meta+Shift+M" onClick={openCapture}>Quick Capture</button><button className="primary" onClick={() => { setSelected(blank()); setNew(true) }}>+ Add memory</button></div></header>
-    <PrimaryNavigation currentView={view} onViewChange={next => { setMapFocus(undefined); setView(next) }} />
+    <header><div><span className="eyebrow">PRIVATE LIFE ARCHIVE</span><h1>Life Line</h1></div><div className="actions"><button className="primary capture-open" title={QUICK_CAPTURE_SHORTCUT} aria-keyshortcuts="Control+Shift+M Meta+Shift+M" onClick={openCapture}>+ Memory</button></div></header>
+    <PrimaryNavigation onCapture={openCapture} currentView={view} onViewChange={next => { setMapFocus(undefined); setView(next) }} />
     <PwaStatus/>
     {!selected && (
       <MemoryDraftBanner onResume={entry => { setSelected(entry); setNew(true) }}/>
     )}
     {!selected && !captureOpen && <QuickCaptureDraftBanner available={captureDraftAvailable} onResume={openCapture} onDiscard={discardCapture}/>}
     {captureDraftError && <p className="capture-error" role="alert">{captureDraftError}</p>}
-    {view === 'search'
+    {view === 'journal'
+      ? <JournalView archive={data} onCapture={openCapture} onOpenMemory={entry => {setSelected(entry);setNew(false)}}/>
+      : view === 'search'
       ? <Suspense fallback={<p className="empty">Loading Search…</p>}><SearchView data={data} askSeed={askSeed} onOpenMemory={entry => { setSelected(entry); setNew(false) }} onViewTimeline={entry => { setView('timeline'); setSelected(entry); setNew(false) }}/></Suspense>
       : view === 'timeline'
       ? <TimelineView entries={data.entries} eras={data.eras} tags={data.tags} people={data.people} places={data.places} media={data.media ?? []} birthDate={data.profile?.birthDate} onSaveBirthDate={async birthDate => { await db.archiveSettings.put({ key: 'profile', value: { ...data.profile, birthDate: birthDate || undefined } }); await load() }} dragging={dragging} onDragMemory={setDragging} onOpenMemory={entry => { setSelected(entry); setNew(false) }} onMoveDate={setMoving} onViewUnsorted={() => setView('unsorted')}/>
