@@ -60,12 +60,16 @@ export function matchesFilters(entry: Entry, archive: Archive, filters: SearchFi
   return true
 }
 
+function searchableText(value: string) {
+  return value.normalize('NFD').replace(/\p{M}/gu, '').toLocaleLowerCase()
+}
+
 export function keywordScore(entry: Entry, archive: Archive, query: string): number {
-  const phrase = query.toLocaleLowerCase().trim()
+  const phrase = searchableText(query).trim()
   if (!phrase) return 0
-  const title = entry.title.toLocaleLowerCase()
-  const body = entry.body.toLocaleLowerCase()
-  const context = buildSearchDocument(entry, archive).text.toLocaleLowerCase()
+  const title = searchableText(entry.title)
+  const body = searchableText(entry.body)
+  const context = searchableText(buildSearchDocument(entry, archive).text)
   const words = phrase.split(/\s+/).filter(Boolean)
   return (title.includes(phrase) ? 4 : 0) + (body.includes(phrase) ? 2 : 0)
     + words.filter(word => context.includes(word)).length / words.length

@@ -18,10 +18,17 @@ export function PrimaryNavigation({ currentView, onViewChange }: {
   onViewChange: (view: View) => void
 }) {
   return (
-    <nav className="nav">
+    <nav className="nav" aria-label="Life Line">
+      <label className="mobile-navigation">
+        Go to
+        <select value={currentView} onChange={event => onViewChange(event.target.value as View)}>
+          {items.map(([id, label]) => <option key={id} value={id}>{label}</option>)}
+        </select>
+      </label>
       {items.map(([id, label]) => (
         <button
           key={id}
+          aria-current={currentView === id ? 'page' : undefined}
           className={currentView === id ? 'active' : ''}
           onClick={() => onViewChange(id)}
         >

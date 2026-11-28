@@ -18,6 +18,15 @@ const empty:Archive = {entries:[],people:[],places:[],tags:[],eras:[],media:[]}
 describe('durable memory history', () => {
   beforeEach(async () => { db.close(); await db.delete(); await db.open() })
   afterAll(() => db.close())
+  it('rejects a stale editor write and preserves the intervening changes', async () => {
+    const initial = await saveMemory(memory())
+    const updated = await saveMemory({...initial, body: 'Saved elsewhere'})
+    await expect(saveMemory({...initial, body: 'Pending draft'}, {
+      requireExisting: true, expectedUpdatedAt: initial.updatedAt,
+    })).rejects.toThrow('changed in another window')
+    expect(await db.entries.get(initial.id)).toEqual(updated)
+  })
+
   it('adds only a first meaningful baseline, not migration/new memories/unchanged timestamps', async () => {
     const entry = memory()
     await saveMemory(entry)

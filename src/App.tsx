@@ -1,5 +1,5 @@
 import { lazy, Suspense, useEffect, useMemo, useState } from 'react'
-import { archive, db, importArchive, initializeArchive } from './db'
+import { archive, db, initializeArchive } from './db'
 import { dateLabel, sorted } from './date'
 import { hasDuplicateTag } from './domain'
 import { EntityViews } from './EntityViews'
@@ -15,7 +15,6 @@ import { trackLocalWrite } from './pwaSafety'
 import { captureDraftKey, discardCaptureDraft, QUICK_CAPTURE_SHORTCUT, readCaptureDraft, shouldOpenCapture } from './quickCaptureDomain'
 import { saveCaptureMemory } from './quickCaptureService'
 import { deleteMemoryWithHistory, saveMemory, undoMemoryDeletion, type MemorySaveOptions } from './memoryRevisionService'
-import { MediaLibrary } from './MediaLibrary'
 import { mapFocusForMedia, mapFocusForPlace } from './lifeMapDomain'
 import { PrimaryNavigation, type View } from './PrimaryNavigation'
 import { UnsortedMemoriesView } from './UnsortedMemoriesView'
@@ -25,6 +24,7 @@ import type { Archive, Entry, EventDate, Media, Place } from './types'
 import type { MapFocus } from './LifeMapView'
 import './styles.css'
 
+const MediaLibrary = lazy(() => import('./MediaLibrary').then(module => ({ default: module.MediaLibrary })))
 const DataManagementView = lazy(() => import('./DataManagementView').then(module => ({ default: module.DataManagementView })))
 const LifeMapView = lazy(() => import('./LifeMapView').then(module => ({ default: module.LifeMapView })))
 const SearchView = lazy(() => import('./SearchView').then(module => ({ default: module.SearchView })))
@@ -96,6 +96,7 @@ export default function App() {
       await load()
       if (!close) setSelected(current => current?.id === entry.id ? saved : current)
       if (close) { setSelected(null); setNew(false) }
+      return saved
     })
   }
 
@@ -110,7 +111,7 @@ export default function App() {
   async function applyAssistantEdit(entry: Entry) {
     const before = await db.entries.get(entry.id)
     await persist(entry, false, {source:'assistantAccepted'})
-    if (before) setUndo({ message: 'Assistant suggestion added to memory', restore: async () => persist(before, false, {source:'undo'}) })
+    if (before) setUndo({ message: 'Assistant suggestion added to memory', restore: async () => { await persist(before, false, {source:'undo'}) } })
   }
 
   async function deleteEntry(entry: Entry) {
@@ -132,12 +133,7 @@ export default function App() {
   }
 
   function exportJSON() {
-    archive({includeRevisions:true,includeDeleted:true}).then(value => { const link = document.createElement('a'); link.href = URL.createObjectURL(new Blob([JSON.stringify({ format: 'life-line-archive', version: 3, data: value })])); link.download = 'life-line-archive.json'; link.click() })
-  }
-
-  async function importJSON(file: File) {
-    try { const raw = JSON.parse(await file.text()); if (raw?.format !== 'life-line-archive' || ![1,2,3].includes(raw.version)) throw Error(); await importArchive(raw.data, confirm('Replace existing memories, Recovery Center and their history? Cancel merges instead.') ? 'replace' : 'merge'); await load() }
-    catch { alert('Invalid archive; nothing changed.') }
+    archive({includeRevisions:true,includeDeleted:true}).then(value => { const link = document.createElement('a'); link.href = URL.createObjectURL(new Blob([JSON.stringify({ format: 'life-line-archive', version: 3, data: value })])); link.download = 'life-line-archive.json'; link.click(); setTimeout(() => URL.revokeObjectURL(link.href), 1000) })
   }
 
   const unsorted = useMemo(() => sorted(data.entries.filter(entry => ['unknown', 'age'].includes(entry.eventDate.precision))), [data.entries])
@@ -158,7 +154,7 @@ export default function App() {
   }
 
   return <main>
-    <header><div><span className="eyebrow">PRIVATE LIFE ARCHIVE</span><h1>Life Line</h1></div><div className="actions"><button className="primary capture-open" title={QUICK_CAPTURE_SHORTCUT} aria-keyshortcuts="Control+Shift+M Meta+Shift+M" onClick={openCapture}>Quick Capture</button><button className="quiet" onClick={exportJSON}>Export JSON</button><label className="quiet import">Import JSON<input type="file" accept="application/json" onChange={event => event.target.files?.[0] && importJSON(event.target.files[0])}/></label><button className="primary" onClick={() => { setSelected(blank()); setNew(true) }}>+ Add memory</button></div></header>
+    <header><div><span className="eyebrow">PRIVATE LIFE ARCHIVE</span><h1>Life Line</h1></div><div className="actions"><button className="primary capture-open" title={QUICK_CAPTURE_SHORTCUT} aria-keyshortcuts="Control+Shift+M Meta+Shift+M" onClick={openCapture}>Quick Capture</button><button className="primary" onClick={() => { setSelected(blank()); setNew(true) }}>+ Add memory</button></div></header>
     <PrimaryNavigation currentView={view} onViewChange={next => { setMapFocus(undefined); setView(next) }} />
     <PwaStatus/>
     {!selected && (
@@ -173,16 +169,16 @@ export default function App() {
       : view === 'unsorted'
         ? <UnsortedMemoriesView entries={unsorted} onOpenMemory={entry => { setSelected(entry); setNew(false) }} onDragMemory={setDragging}/>
         : view === 'media'
-          ? <MediaLibrary media={data.media ?? []} entries={data.entries} places={data.places} focusedMedia={focusedMedia} onChanged={load} onOpenMemory={entry => { setSelected(entry); setNew(false) }} onCreateMemory={memory => { setSelected(blank(memory)); setNew(true) }} onViewOnMap={media => { const coordinates = mapFocusForMedia(media, data.places, data.media ?? []); if (coordinates) openMapAt(coordinates, media.placeId ? `place:${media.placeId}` : `media:${media.id}`) }} onViewCluster={coordinates => openMapAt(coordinates)}/>
+          ? <Suspense fallback={<p className="empty">Loading Media Library…</p>}><MediaLibrary media={data.media ?? []} entries={data.entries} places={data.places} focusedMedia={focusedMedia} onChanged={load} onOpenMemory={entry => { setSelected(entry); setNew(false) }} onCreateMemory={memory => { setSelected(blank(memory)); setNew(true) }} onViewOnMap={media => { const coordinates = mapFocusForMedia(media, data.places, data.media ?? []); if (coordinates) openMapAt(coordinates, media.placeId ? `place:${media.placeId}` : `media:${media.id}`) }} onViewCluster={coordinates => openMapAt(coordinates)}/></Suspense>
           : view === 'map'
             ? <Suspense fallback={<p className="empty">Loading Life Map…</p>}><LifeMapView data={data} onChanged={load} focus={mapFocus} onOpenPlace={openPlaceFromMap} onOpenMedia={openMediaFromMap} onOpenMemory={entry => { setSelected(entry); setNew(false) }}/></Suspense>
           : view === 'data'
-            ? <Suspense fallback={<p className="empty">Loading backup tools…</p>}><DataManagementView data={data} onChanged={async()=>{setUndo(null);await load()}} onExportJson={exportJSON} onImportJson={importJSON}/></Suspense>
+            ? <Suspense fallback={<p className="empty">Loading backup tools…</p>}><DataManagementView data={data} onChanged={async()=>{setUndo(null);await load()}} onExportJson={exportJSON}/></Suspense>
             : <EntityViews view={view} data={data} onChanged={load} onOpenEntries={() => setView('timeline')} focusedPlace={focusedPlace} onViewOnMap={place => { const coordinates = mapFocusForPlace(place, data.media ?? []); if (coordinates) openMapAt(coordinates, `place:${place.id}`) }} onViewCluster={coordinates => openMapAt(coordinates)}/>
     }
     {selected && (isNew
       ? <MemoryEditorView entry={selected} data={data} isNew onPersist={persist} onDelete={deleteEntry} onClose={() => { setSelected(null); setNew(false) }} onReviewDate={setMoving} onAdd={{ person: name => add('person', name), place: name => add('place', name), tag: name => add('tag', name), era: name => add('era', name) }}/>
-      : <MemoryDetailView key={selected.id} entry={selected} data={data} initialEditing={openInEditorId === selected.id} onPersist={async (entry,close,options) => {await persist(entry,close,options);if(close)setOpenInEditorId(undefined)}} onAssistantApply={applyAssistantEdit} onDelete={deleteEntry} onClose={() => { setSelected(null); setNew(false);setOpenInEditorId(undefined) }} onHistory={openHistory} onAskPeriod={entry => { setAskSeed({ question: `What was happening around ${entry.title}?`, nonce: Date.now() }); setSelected(null); setView('search') }} onReviewDate={reviewDate} onAdd={{ person: name => add('person', name), place: name => add('place', name), tag: name => add('tag', name), era: name => add('era', name) }}/>
+      : <MemoryDetailView key={selected.id} entry={selected} data={data} initialEditing={openInEditorId === selected.id} onPersist={async (entry,close,options) => {const saved = await persist(entry,close,options);if(close)setOpenInEditorId(undefined);return saved}} onAssistantApply={applyAssistantEdit} onDelete={deleteEntry} onClose={() => { setSelected(null); setNew(false);setOpenInEditorId(undefined) }} onHistory={openHistory} onAskPeriod={entry => { setAskSeed({ question: `What was happening around ${entry.title}?`, nonce: Date.now() }); setSelected(null); setView('search') }} onReviewDate={reviewDate} onAdd={{ person: name => add('person', name), place: name => add('place', name), tag: name => add('tag', name), era: name => add('era', name) }}/>
     )}
     {captureOpen && <QuickCaptureView draftKey={quickDraftKey} birthDate={data.profile?.birthDate} onSave={async entry => {const result=await saveCaptureMemory(entry);await load();return result}} onClose={closeCapture} onDraftChange={refreshCaptureDraft} onOpenEditor={entry => {setCaptureOpen(false);setSelected(entry);setNew(false);setOpenInEditorId(entry.id);refreshCaptureDraft()}}/>}
     {historyId && <MemoryHistoryView memoryId={historyId} data={data} onChanged={async () => {setUndo(null);await load()}} onClose={() => setHistoryId(undefined)}/>}

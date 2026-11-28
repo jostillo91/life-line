@@ -4,22 +4,33 @@ import { decryptLifeLineArchive, encryptLifeLineArchive, inspectBackupContainer,
 import { formatBytes } from './mediaPresentation'
 import { requestStoragePersistence, storageInfo, type MediaStorageInfo } from './mediaStorage'
 import { persistenceLabel } from './pwaSafety'
+import { readPortableArchive } from './archiveFormat'
+import { importArchive } from './db'
 import type { Archive } from './types'
+import { sorted, dateLabel } from './date'
 import { RecoveryCenter, useDeletedMemories } from './RecoveryCenter'
 
+const backupReminderKey = 'life-line:backup-reminder'
+const lastBackupKey = 'life-line:last-backup-download-started'
+const reminderIntervalMs = 30 * 24 * 60 * 60 * 1000
 const lastRestoreKey = 'life-line:last-restore'
 const largeArchiveWarningBytes = 1024 ** 3
 
-export function DataManagementView({ data, onChanged, onExportJson, onImportJson }: {
+export function DataManagementView({ data, onChanged, onExportJson }: {
   data: Archive
   onChanged: () => Promise<void>
   onExportJson: () => void
-  onImportJson: (file: File) => Promise<void>
 }) {
+  const [printOpen, setPrintOpen] = useState(false)
+  const [reminderSince, setReminderSince] = useState(() => Number(localStorage.getItem(backupReminderKey)) || 0)
+  const [lastBackup, setLastBackup] = useState(() => Number(localStorage.getItem(lastBackupKey)) || 0)
   const [recoveryOpen,setRecoveryOpen]=useState(false)
   const deleted=useDeletedMemories()
   const [progress, setProgress] = useState<ArchiveProgress>()
   const [error, setError] = useState('')
+  const [portable, setPortable] = useState<Archive>()
+  const [portableBusy, setPortableBusy] = useState(false)
+  const [portableNotice, setPortableNotice] = useState('')
   const [inspected, setInspected] = useState<InspectedLifeLineArchive>()
   const [backupKind, setBackupKind] = useState<'standard' | 'encrypted'>('standard')
   const [backupPassword, setBackupPassword] = useState('')
@@ -36,7 +47,7 @@ export function DataManagementView({ data, onChanged, onExportJson, onImportJson
   const [requestingPersistence,setRequestingPersistence] = useState(false)
   const [lastRestore, setLastRestore] = useState(() => localStorage.getItem(lastRestoreKey))
   const controller = useRef<AbortController | undefined>(undefined)
-  const working = Boolean(progress && progress.stage !== 'complete')
+  const working = portableBusy || Boolean(progress && progress.stage !== 'complete')
   const mediaBytes = (data.media ?? []).reduce((sum, item) => sum + item.byteSize, 0)
 
   useEffect(() => { void storageInfo().then(setStorage) }, [])
@@ -48,11 +59,46 @@ export function DataManagementView({ data, onChanged, onExportJson, onImportJson
   }
 
   function beginOperation() {
+    setPortable(undefined)
     controller.current?.abort()
     controller.current = new AbortController()
     setError('')
     setResult(undefined)
     return controller.current
+  }
+
+  async function previewPortable(file: File) {
+    setPortable(undefined)
+    setInspected(undefined)
+    setLockedFile(undefined)
+    setPortableNotice('')
+    setError('')
+    setPortableBusy(true)
+    try {
+      if (file.size > 100 * 1024 * 1024) throw new Error('This JSON file is too large for browser import.')
+      setPortable(readPortableArchive(JSON.parse(await file.text())))
+    } catch (error) {
+      setError(error instanceof Error ? error.message : 'Could not read this JSON export.')
+    } finally {
+      setPortableBusy(false)
+    }
+  }
+
+  async function restorePortable(mode: 'merge' | 'replace') {
+    if (!portable || working) return
+    if (mode === 'replace' && !window.confirm('Replace the local archive with this JSON export? Keep a full backup first.')) return
+    setPortableBusy(true)
+    setError('')
+    try {
+      await importArchive(portable, mode, true)
+      setPortable(undefined)
+      setPortableNotice('JSON import complete.')
+      await onChanged()
+    } catch (error) {
+      setError(error instanceof Error ? error.message : 'Could not import this JSON export.')
+    } finally {
+      setPortableBusy(false)
+    }
   }
 
   async function backup() {
@@ -86,6 +132,9 @@ export function DataManagementView({ data, onChanged, onExportJson, onImportJson
       link.href = url
       link.download = filename
       link.click()
+      const startedAt = Date.now()
+      setLastBackup(startedAt)
+      try { localStorage.setItem(lastBackupKey, String(startedAt)) } catch { /* The download can still proceed. */ }
       setTimeout(() => URL.revokeObjectURL(url), 30_000)
       setProgress({ stage: 'complete', message: 'Backup ready' })
     } catch (caught) {
@@ -163,6 +212,19 @@ export function DataManagementView({ data, onChanged, onExportJson, onImportJson
     }
   }
 
+  if (printOpen) return <section className="manager print-archive">
+    <h2>Print memories</h2>
+    <div className="portable-actions">
+      <button className="quiet" onClick={() => setPrintOpen(false)}>Back to Backup &amp; Restore</button>
+      <button className="primary" onClick={() => window.print()}>Print or save as PDF</button>
+    </div>
+    {sorted(data.entries).map(entry => <article key={entry.id}>
+      <h3>{entry.title}</h3>
+      <small>{dateLabel(entry.eventDate)}</small>
+      <p>{entry.body}</p>
+    </article>)}
+  </section>
+
   return (
     recoveryOpen ? <><RecoveryCenter entries={deleted.entries} data={data} onChanged={onChanged} onClose={()=>setRecoveryOpen(false)}/>{deleted.error && <p role="alert">{deleted.error}</p>}</> :
     <section className="manager data-management" data-pwa-busy={working}>
@@ -190,6 +252,17 @@ export function DataManagementView({ data, onChanged, onExportJson, onImportJson
             <p>Life Line cannot recover an encrypted backup if you forget its password.</p>
             <p>Encrypted backups need additional browser memory while they are created.</p>
           </div>}
+          <label className="password-visibility"><input type="checkbox" checked={Boolean(reminderSince)}
+            onChange={event => {
+              const since = event.target.checked ? Date.now() : 0
+              try {
+                if (since) localStorage.setItem(backupReminderKey, String(since))
+                else localStorage.removeItem(backupReminderKey)
+                setReminderSince(since)
+              } catch { setError('Could not save the backup reminder setting.') }
+            }}/> Show a backup reminder here after 30 days</label>
+          {reminderSince > 0 && Date.now() - Math.max(reminderSince, lastBackup) >= reminderIntervalMs &&
+            <p role="status">It’s been at least 30 days. Create a fresh backup and check that the file saved.</p>}
           <button className="primary" disabled={working} onClick={backup}>{backupKind === 'encrypted' ? 'Create Encrypted Backup' : 'Back Up Life Line'}</button>
         </section>
 
@@ -206,11 +279,16 @@ export function DataManagementView({ data, onChanged, onExportJson, onImportJson
 
         <section className="data-panel">
           <span className="eyebrow">PORTABLE DATA</span>
-          <h3>JSON Data Export</h3>
+          <h3>Portable exports</h3>
           <p>Structured records including Recovery Center and durable revision history. Original media files are not included.</p>
           <div className="portable-actions">
+            <button className="quiet" disabled={working || !data.entries.length} onClick={() => setPrintOpen(true)}>Print memories</button>
             <button className="quiet" disabled={working} onClick={onExportJson}>Export JSON</button>
-            <label className="quiet">Import JSON<input type="file" accept="application/json" disabled={working} onChange={event => event.target.files?.[0] && void onImportJson(event.target.files[0])}/></label>
+            <label className="quiet">Import JSON<input type="file" accept="application/json" disabled={working} onChange={event => {
+              const file = event.target.files?.[0]
+              event.target.value = ''
+              if (file) void previewPortable(file)
+            }}/></label>
           </div>
         </section>
 
@@ -226,6 +304,16 @@ export function DataManagementView({ data, onChanged, onExportJson, onImportJson
         </section>
       </div>
 
+      {portable && <section className="restore-preview" aria-labelledby="portable-preview">
+        <h3 id="portable-preview">Review JSON import</h3>
+        <p>{portable.entries.length} memories. JSON does not contain original files. Imported memories keep attachments only when the matching original is already available here. Use a full backup to transfer originals.</p>
+        <div className="portable-actions">
+          <button className="primary" disabled={working} onClick={() => void restorePortable('merge')}>Merge JSON</button>
+          <button className="quiet" disabled={working} onClick={() => void restorePortable('replace')}>Replace with JSON</button>
+          <button className="quiet" disabled={working} onClick={() => setPortable(undefined)}>Cancel</button>
+        </div>
+      </section>}
+      {portableNotice && <p role="status">{portableNotice}</p>}
       {progress && (
         <div className="archive-progress" aria-live="polite">
           <strong>{progress.message}</strong>

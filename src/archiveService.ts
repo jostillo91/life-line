@@ -23,6 +23,7 @@ import type { Archive, Media } from './types'
 
 const MANIFEST_PATH = 'manifest.json'
 const DATA_PATH = 'data.json'
+const MAX_MANIFEST_BYTES = 16 * 1024 * 1024
 const MAX_STRUCTURED_DATA_BYTES = 100 * 1024 * 1024
 
 export type ArchiveStage = 'preparing' | 'structured-data' | 'media' | 'encrypting' | 'decrypting' | 'finalizing' | 'validating' | 'staging' | 'restoring' | 'complete'
@@ -66,6 +67,7 @@ export async function createLifeLineArchive(
   const media = source.media ?? []
   const archivedMedia: Media[] = []
   const files: ArchiveMediaFile[] = []
+  const originals = new Map<string, Blob>()
   let processedBytes = 0
   const totalBytes = media.reduce((sum, item) => sum + item.byteSize, 0)
 
@@ -74,6 +76,7 @@ export async function createLifeLineArchive(
     const item = media[index]
     const blob = await readMediaFile(item)
     if (!blob) throw new Error(`Original media is missing for ${item.filename}. Backup was not created.`)
+    originals.set(item.id, blob)
     const hash = await contentHashFor(blob)
     if (item.contentHash && item.contentHash !== hash) throw new Error(`Stored media failed its integrity check: ${item.filename}.`)
     const path = `media/${String(index + 1).padStart(8, '0')}.bin`
@@ -95,9 +98,7 @@ export async function createLifeLineArchive(
   for (let index = 0; index < files.length; index += 1) {
     throwIfAborted(signal)
     const descriptor = files[index]
-    const item = media.find(candidate => candidate.id === descriptor.mediaId)!
-    const blob = await readMediaFile(item)
-    if (!blob) throw new Error(`Original media disappeared while backing up ${item.filename}.`)
+    const blob = originals.get(descriptor.mediaId)!
     await zipWriter.add(descriptor.path, new BlobReader(blob), { level: 0 })
     processedBytes += blob.size
     report(onProgress, { stage: 'media', current: index + 1, total: files.length, processedBytes, totalBytes, message: `Adding media ${index + 1} / ${files.length}` })
@@ -123,6 +124,7 @@ export async function inspectLifeLineArchive(
     throwIfAborted(signal)
     const manifestEntry = requiredFile(entries, MANIFEST_PATH)
     const dataEntry = requiredFile(entries, DATA_PATH)
+    if ((manifestEntry.uncompressedSize ?? 0) > MAX_MANIFEST_BYTES) throw new Error('Archive manifest is too large for this browser.')
     if ((dataEntry.uncompressedSize ?? 0) > MAX_STRUCTURED_DATA_BYTES) throw new Error('Archive structured data is too large for this browser.')
     const manifestValue = parseJson(await manifestEntry.getData(new TextWriter()), 'manifest')
     const dataValue = parseJson(await dataEntry.getData(new TextWriter()), 'structured data')
@@ -166,8 +168,8 @@ export async function restoreLifeLineArchive(
 ): Promise<RestoreResult> {
   throwIfAborted(signal)
   if (mode === 'replace' && inspected.storageWarning?.includes('exceed')) throw new Error(inspected.storageWarning)
-  const local = mode === 'merge' ? await archiveWithLocalHashes() : undefined
-  const mergePlan = mode === 'merge' ? planArchiveMerge(local!, inspected.data) : undefined
+  const baseline = await archive({includeRevisions:true,includeDeleted:true})
+  const mergePlan = mode === 'merge' ? planArchiveMerge(await archiveWithLocalHashes(baseline), inspected.data) : undefined
   const restoredData = mode === 'merge' ? mergePlan!.data : prepareReplaceData(inspected.data)
   const mediaSources = mode === 'merge'
     ? mergePlan!.mediaSources
@@ -175,7 +177,7 @@ export async function restoreLifeLineArchive(
   const manifestByMedia = new Map(inspected.manifest.mediaFiles.map(item => [item.mediaId, item]))
   const requiredBytes = [...mediaSources.values()].reduce((sum, sourceId) => sum + (manifestByMedia.get(sourceId)?.byteSize ?? 0), 0)
   await assertRestoreCapacity(requiredBytes)
-  await db.restoreFiles.clear()
+  const stagingPrefix = `restore/${crypto.randomUUID()}/`
 
   const { entries, close } = await openArchive(inspected.file)
   try {
@@ -191,7 +193,7 @@ export async function restoreLifeLineArchive(
       const blob = await entry.getData(new BlobWriter(descriptor.mimeType))
       const hash = await contentHashFor(blob)
       if (hash !== descriptor.contentHash) throw new Error(`Archive media failed its SHA-256 integrity check: ${descriptor.filename}.`)
-      await db.restoreFiles.put({ key: `media/${finalMediaId}`, blob })
+      await db.restoreFiles.put({ key: `${stagingPrefix}${finalMediaId}`, blob })
       current += 1
       processedBytes += blob.size
       report(onProgress, { stage: 'staging', current, total: mediaSources.size, processedBytes, totalBytes: requiredBytes, message: `Staging media ${current} / ${mediaSources.size}` })
@@ -199,19 +201,28 @@ export async function restoreLifeLineArchive(
 
     throwIfAborted(signal)
     report(onProgress, { stage: 'restoring', message: mode === 'replace' ? 'Replacing local archive safely' : 'Merging archive safely' })
-    await commitRestore(restoredData, mode)
+    await commitRestore(restoredData, mode, baseline, stagingPrefix, [...mediaSources.keys()])
     report(onProgress, { stage: 'complete', message: 'Restore complete' })
     return { mode, reusedMedia: mergePlan?.reusedMedia ?? 0, remappedIds: mergePlan?.remappedIds ?? 0 }
   } catch (error) {
-    await db.restoreFiles.clear()
+    await db.restoreFiles.where('key').startsWith(stagingPrefix).delete()
     throw error
   } finally {
     await close()
   }
 }
 
-async function commitRestore(data: Archive, mode: 'merge' | 'replace') {
+async function commitRestore(data: Archive, mode: 'merge' | 'replace', baseline: Archive, stagingPrefix: string, mediaIds: string[]) {
   await db.transaction('rw', [db.entries, db.people, db.places, db.tags, db.eras, db.media, db.mediaFiles, db.restoreFiles, db.semanticVectors, db.archiveSettings, db.memoryRevisions], async () => {
+    const current = await archive({includeRevisions:true,includeDeleted:true})
+    if (JSON.stringify(current) !== JSON.stringify(baseline)) {
+      throw new Error('The local archive changed during restore. Review your changes and try restoring again.')
+    }
+    const staged = await db.restoreFiles.bulkGet(mediaIds.map(id => stagingPrefix + id))
+    const binaries = staged.map((file, index) => {
+      if (!file) throw new Error('Staged media is missing. Please try restoring again.')
+      return { key: `media/${mediaIds[index]}`, blob: file.blob }
+    })
     if (mode === 'replace') {
       await Promise.all([
         db.entries.clear(), db.people.clear(), db.places.clear(), db.tags.clear(), db.eras.clear(), db.media.clear(), db.mediaFiles.clear(), db.archiveSettings.clear(), db.memoryRevisions.clear(),
@@ -228,16 +239,14 @@ async function commitRestore(data: Archive, mode: 'merge' | 'replace') {
     ])
     if (data.profile) await db.archiveSettings.put({ key: 'profile', value: data.profile })
     await db.archiveSettings.put({key:'initialized',value:{}})
-    const staged = await db.restoreFiles.toArray()
-    if (staged.length) await db.mediaFiles.bulkPut(staged)
-    await db.restoreFiles.clear()
+    if (binaries.length) await db.mediaFiles.bulkPut(binaries)
+    await db.restoreFiles.bulkDelete(mediaIds.map(id => stagingPrefix + id))
     // Embeddings are derived from canonical records; Merge may remap IDs, so no old vector is retained.
     await db.semanticVectors.clear()
   })
 }
 
-async function archiveWithLocalHashes() {
-  const data = await archive({includeRevisions:true,includeDeleted:true})
+async function archiveWithLocalHashes(data: Archive) {
   const media: Media[] = []
   for (const item of data.media ?? []) {
     const blob = await readMediaFile(item)
