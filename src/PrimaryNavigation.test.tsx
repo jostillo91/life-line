@@ -9,7 +9,7 @@ describe('PrimaryNavigation', () => {
     )
 
     expect(markup).toContain('Media Library')
-    expect(markup).toContain('<button class="active">Media Library</button>')
+    expect(markup).toContain('<button aria-current="page" class="active">Media Library</button>')
     expect(markup).toContain('Timeline')
     expect(markup).toContain('Life Map')
   })

@@ -35,12 +35,33 @@ export async function archive(options: { includeRevisions?: boolean; includeDele
   // Pair canonical states and their checkpoints consistently during export.
   return options.includeRevisions ? db.transaction('r',[db.entries,db.people,db.places,db.tags,db.eras,db.media,db.archiveSettings,db.memoryRevisions],read) : read()
 }
-export async function importArchive(data:Archive, mode:'merge'|'replace') {
+export async function importArchive(data:Archive, mode:'merge'|'replace', portable = false) {
   validateMemoryRevisions(data.revisions)
   if(data.entries.some(entry => !validDeletionTimestamp(entry.deletedAt))) throw new Error('Archive deletion timestamp is invalid.')
   if (data.profile?.birthDate !== undefined && (typeof data.profile.birthDate !== 'string' || data.profile.birthDate.length !== 10 || calendarDate(data.profile.birthDate) === undefined)) throw new Error('Archive birth date is invalid.')
-  await db.transaction('rw',[db.entries,db.people,db.places,db.tags,db.eras,db.media,db.semanticVectors,db.archiveSettings,db.memoryRevisions],async()=>{
-    if (mode === 'merge') data = planArchiveMerge(await archive({includeRevisions:true,includeDeleted:true}), data).data
+  await db.transaction('rw',[db.entries,db.people,db.places,db.tags,db.eras,db.media,db.mediaFiles,db.semanticVectors,db.archiveSettings,db.memoryRevisions],async()=>{
+    if (portable) {
+      const availableMedia: Media[] = []
+      for (const item of data.media ?? []) {
+        const local = await db.media.get(item.id)
+        if (local && local.storageKey === item.storageKey && local.contentHash === item.contentHash
+          && await db.mediaFiles.get(local.storageKey)) {
+          availableMedia.push({...item, storageKey: local.storageKey, thumbnailKey: local.thumbnailKey})
+        }
+      }
+      if (mode === 'replace') {
+        const retainedKeys = new Set(availableMedia.flatMap(item => [item.storageKey, item.thumbnailKey]))
+        const removedKeys = (await db.mediaFiles.toCollection().primaryKeys()).filter(key => !retainedKeys.has(key))
+        await db.mediaFiles.bulkDelete(removedKeys)
+      }
+      const availableIds = new Set(availableMedia.map(item => item.id))
+      data = {
+        ...data,
+        media: availableMedia,
+        entries: data.entries.map(entry => ({...entry, mediaIds: entry.mediaIds.filter(id => availableIds.has(id))})),
+      }
+    }
+    if (mode === 'merge') data = planArchiveMerge(await archive({includeRevisions:true,includeDeleted:true}), data, undefined, portable).data
     const localProfile = await db.archiveSettings.get('profile')
     if(mode==='replace') await Promise.all([db.entries.clear(),db.people.clear(),db.places.clear(),db.tags.clear(),db.eras.clear(),db.media.clear(),db.archiveSettings.clear(),db.memoryRevisions.clear()])
     await Promise.all([db.entries.bulkPut(data.entries),db.people.bulkPut(data.people),db.places.bulkPut(data.places),db.tags.bulkPut(data.tags),db.eras.bulkPut(data.eras),data.media?db.media.bulkPut(data.media):Promise.resolve(),db.semanticVectors.clear(),db.memoryRevisions.bulkPut(data.revisions ?? [])])

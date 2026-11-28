@@ -94,6 +94,15 @@ export function migrateAndValidateArchive(manifestValue: unknown, dataValue: unk
   return { manifest, data }
 }
 
+export function readPortableArchive(value: unknown): Archive {
+  if (!isRecord(value) || value.format !== 'life-line-archive' || typeof value.version !== 'number') {
+    throw new ArchiveValidationError('This file is not a Life Line JSON export.')
+  }
+  const data = validateData(migrateArchiveData(value.version, value.data))
+  validateRelationships(data)
+  return data
+}
+
 export function prepareReplaceData(data: Archive) {
   return {
     ...(data.profile ? { profile: structuredClone(data.profile) } : {}),
@@ -112,7 +121,12 @@ export function prepareReplaceData(data: Archive) {
   } satisfies Archive
 }
 
-export function planArchiveMerge(local: Archive, incoming: Archive, idFactory: () => string = () => crypto.randomUUID()): MergePlan {
+export function planArchiveMerge(
+  local: Archive,
+  incoming: Archive,
+  idFactory: () => string = () => crypto.randomUUID(),
+  reuseLocalMediaById = false,
+): MergePlan {
   const people = mergeEntities(local.people, incoming.people, idFactory)
   const places = mergeEntities(local.places, incoming.places, idFactory)
   const tags = mergeEntities(local.tags, incoming.tags, idFactory)
@@ -128,7 +142,10 @@ export function planArchiveMerge(local: Archive, incoming: Archive, idFactory: (
 
   for (const source of incoming.media ?? []) {
     const incomingPlaceId = source.placeId ? places.idMap.get(source.placeId) ?? source.placeId : undefined
-    const duplicate = source.contentHash ? mediaByHash.get(source.contentHash) : undefined
+    // Portable JSON can include only media already matched to a local original.
+    const duplicate = reuseLocalMediaById
+      ? mediaById.get(source.id)
+      : source.contentHash ? mediaByHash.get(source.contentHash) : undefined
     if (duplicate) {
       mediaIdMap.set(source.id, duplicate.id)
       reusedMedia += 1
@@ -310,7 +327,10 @@ function validateData(value: unknown): Archive {
   }
   for (const entry of data.entries) {
     if (!validDeletionTimestamp(entry.deletedAt)) throw new ArchiveValidationError('A Memory deletion timestamp is invalid.')
-    if (typeof entry.title !== 'string' || !isRecord(entry.eventDate)
+    if (typeof entry.title !== 'string' || typeof entry.body !== 'string' || !isRecord(entry.eventDate)
+      || !['exact', 'month', 'year', 'approximate', 'range', 'season', 'age', 'unknown'].includes(entry.eventDate.precision)
+      || (entry.eventDate.start !== undefined && typeof entry.eventDate.start !== 'string')
+      || (entry.eventDate.end !== undefined && typeof entry.eventDate.end !== 'string')
       || !Array.isArray(entry.peopleIds) || !Array.isArray(entry.placeIds)
       || !Array.isArray(entry.tagIds) || !Array.isArray(entry.mediaIds)
       || !Array.isArray(entry.relatedEntryIds)) throw new ArchiveValidationError('A Memory record is incomplete.')

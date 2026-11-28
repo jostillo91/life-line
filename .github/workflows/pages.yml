@@ -3,13 +3,15 @@ name: Deploy Life Line frontend to GitHub Pages
 on:
   push:
     branches: [main]
+  pull_request:
+    branches: [main]
   workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: github-pages
+  group: ${{ github.event_name == 'pull_request' && github.ref || 'github-pages' }}
   cancel-in-progress: false
 
 jobs:
@@ -34,19 +36,25 @@ jobs:
       - name: Run complete test suite
         run: pnpm test
       - name: Read existing Pages configuration
+        if: github.event_name != 'pull_request'
         id: pages
         uses: actions/configure-pages@v5
       - name: Build frontend only for the Pages path
         run: pnpm build:pages
         env:
-          LIFE_LINE_BASE_PATH: ${{ steps.pages.outputs.base_path || '/' }}
+          LIFE_LINE_BASE_PATH: ${{ steps.pages.outputs.base_path || (github.event_name == 'pull_request' && '/life-line/' || '/') }}
       - name: Validate production PWA and asset paths
         run: pnpm check:pwa
         env:
-          LIFE_LINE_BASE_PATH: ${{ steps.pages.outputs.base_path || '/' }}
+          LIFE_LINE_BASE_PATH: ${{ steps.pages.outputs.base_path || (github.event_name == 'pull_request' && '/life-line/' || '/') }}
       - name: Audit static deployment artifact
         run: pnpm audit:deployment --bundle-only
+      - name: Install Chromium for production browser checks
+        run: pnpm exec playwright install --with-deps chromium
+      - name: Test the built PWA in Chromium
+        run: pnpm test:browser
       - name: Upload static frontend only
+        if: github.event_name != 'pull_request'
         uses: actions/upload-pages-artifact@v4
         with:
           path: dist

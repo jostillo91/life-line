@@ -39,6 +39,7 @@ export function LifeMapView({ data, onChanged, onOpenPlace, onOpenMemory, onOpen
   const [selectedId, setSelectedId] = useState<string>()
   const [suggestionsOpen, setSuggestionsOpen] = useState(false)
   const [mapProblem, setMapProblem] = useState('')
+  const [tilesEnabled, setTilesEnabled] = useState(false)
   const [mapOpened, setMapOpened] = useState(false)
   const mapElement = useRef<HTMLDivElement>(null)
   const map = useRef<LibreMap | undefined>(undefined)
@@ -56,7 +57,7 @@ export function LifeMapView({ data, onChanged, onOpenPlace, onOpenMemory, onOpen
   useEffect(() => { if (selectedId && !selected) setSelectedId(undefined) }, [selectedId, selected])
 
   useEffect(() => {
-    if (!online) {setMapOpened(false);return}
+    if (!online || !tilesEnabled) {setMapOpened(false);setMapProblem('');return}
     if (!mapElement.current || map.current || !pointsRef.current.length) return
     setMapProblem('')
     let instance: LibreMap | undefined
@@ -104,7 +105,7 @@ export function LifeMapView({ data, onChanged, onOpenPlace, onOpenMemory, onOpen
       setMapProblem('Map rendering is unavailable in this browser. Your location data remains available in Places and Media Library.')
     }
     return () => { instance?.remove(); map.current = undefined }
-  }, [online, points.length > 0 || mapOpened])
+  }, [online, tilesEnabled, points.length > 0 || mapOpened])
 
   useEffect(() => {
     const source = map.current?.getSource('life-points') as GeoJSONSource | undefined
@@ -131,7 +132,9 @@ export function LifeMapView({ data, onChanged, onOpenPlace, onOpenMemory, onOpen
 
   return <section className="manager life-map-view">
     <div className="manager-head"><div><span className="eyebrow">LOCAL LIFE GEOGRAPHY</span><h2>Life Map</h2></div><button className="quiet" onClick={() => setSuggestionsOpen(true)}>Place Suggestions</button></div>
-    <p className="life-map-disclosure">Place and GPS records stay in this browser. Opening the map requests tiles from {mapProviderName}, which can reveal the area in view; no stories, names, captions, or photos are sent.</p>
+    <p className="life-map-disclosure">Place and GPS records stay in this browser. Loading the base map requests tiles from {mapProviderName}, which can reveal the area in view; no stories, names, captions, or photos are sent.</p>
+    {online && points.length > 0 && <button className="quiet" aria-pressed={tilesEnabled}
+      onClick={() => setTilesEnabled(enabled => !enabled)}>{tilesEnabled ? 'Hide base map' : 'Load base map'}</button>}
     <div className="life-map-filters">
       <label>Time<select aria-label="Map time filter" value={filter.kind} onChange={event => setKind(event.target.value as MapTimeFilter['kind'])}>
         <option value="all">All time</option><option value="year">Year</option><option value="range">Year range</option>{data.eras.length > 0 && <option value="era">Life Era</option>}
@@ -143,7 +146,7 @@ export function LifeMapView({ data, onChanged, onOpenPlace, onOpenMemory, onOpen
     </div>
     {!points.length && !mapOpened ? <p className="empty life-map-empty">No visible locations match this view yet. Add coordinates to a Place, enable Unassigned GPS media, or review Place Suggestions. Life Line never requests your device location.</p> : <>
       <div className="life-map-layout">
-        {online ? <div className="life-map-canvas" ref={mapElement} aria-label="Life Map"/> : <div className="life-map-canvas offline-map" role="status">Offline · base-map tiles are unavailable. Choose a location below to view its stored coordinates, Memories and media.</div>}
+        {online && tilesEnabled && <div className="life-map-canvas" ref={mapElement} aria-label="Life Map"/>}
         {selected && <MapPointCard point={selected} onOpenPlace={onOpenPlace} onOpenMemory={onOpenMemory} onOpenMedia={onOpenMedia} onSuggestions={() => setSuggestionsOpen(true)}/>}
       </div>
       {mapProblem && <p className="capacity-warning" role="status">{mapProblem}</p>}

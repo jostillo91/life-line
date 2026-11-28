@@ -1,5 +1,14 @@
 # Roadmap
 
+## Reliability follow-up
+
+- JSON import now previews validated records and offers explicit Merge, Replace, and Cancel actions. A full backup is needed to transfer original media. ZIP restores stage files by operation and stop if the archive changes before commit.
+- Existing-memory editor saves check the version last read by that editor. On a conflict, the draft stays in the open editor so the user can copy their changes.
+- Mobile navigation uses a compact view picker. Life Map displays local coordinates before requesting a base map, and fonts use local fallbacks. Keyword search ignores accents. Backup & Restore includes a local backup reminder and a text-only print/PDF view.
+- The Pages workflow runs a Chromium smoke test from the actual build. It covers the worker update, narrow layout, offline launch and capture, full ZIP recovery, and JSON cancellation. Run it locally with `pnpm build:pages` followed by `pnpm test:browser` after installing the Playwright Chromium browser.
+- Physical iPhone checks, representative large-photo performance benchmarks, and any compatible segmented encryption format remain follow-up work. Voice capture, advanced timeline gestures, and synchronization remain separate decisions.
+
+
 **Frontend hosting** — GitHub Pages deployment configuration publishes only the audited static PWA from `main`, supports manual dispatch and repository/custom-domain base paths, and disables remote AI in that build. Production starts with an empty device-local archive; backup restoration is manual and hosting is not cloud backup. See the architecture's Pages/iPhone verification checklist. No backend hosting, archive upload, analytics or cloud synchronization is included.
 
 **Fast capture** — body-first Quick Capture is complete: optional title/rough date/local attachments, recoverable single draft, desktop shortcut and mobile-friendly entry, existing Unsorted integration, ordinary search/backup/history participation, and optional full-editor handoff. No AI/cloud dependency or separate notes model. The shared body-update path is ready for future voice input, but recording/transcription and multi-device sync remain future work.

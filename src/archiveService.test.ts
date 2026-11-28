@@ -1,9 +1,9 @@
 import 'fake-indexeddb/auto'
 import { BlobReader, BlobWriter, TextReader, ZipReader, ZipWriter } from '@zip.js/zip.js'
 import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest'
-import { createArchiveManifest } from './archiveFormat'
+import { createArchiveManifest, readPortableArchive } from './archiveFormat'
 import { createLifeLineArchive, inspectLifeLineArchive, restoreLifeLineArchive } from './archiveService'
-import { archive, db } from './db'
+import { archive, db, importArchive } from './db'
 import { contentHashFor, readMediaFile } from './mediaStorage'
 import { decryptLifeLineArchive, encryptLifeLineArchive, inspectBackupContainer } from './encryptedArchive'
 import type { Archive, Entry, Media } from './types'
@@ -220,6 +220,54 @@ describe('full archive backup and restore', () => {
 
     await expect(restoreLifeLineArchive(unreadable, 'replace')).rejects.toThrow('Could not open this ZIP archive')
     expect((await db.entries.get('memory-1'))?.title).toBe('Archived memory')
+    expect(await db.mediaFiles.count()).toBe(1)
+  })
+
+  it('preserves an edit committed while a ZIP merge is staged', async () => {
+    await seed(await fixture())
+    const inspected = await inspectLifeLineArchive((await createLifeLineArchive()).blob)
+    let edit: Promise<unknown> | undefined
+    await expect(restoreLifeLineArchive(inspected, 'merge', progress => {
+      if (progress.stage === 'restoring') edit = db.entries.update('memory-1', {title: 'Edited in another window'})
+    })).rejects.toThrow('changed during restore')
+    await edit
+    expect((await db.entries.get('memory-1'))?.title).toBe('Edited in another window')
+    expect(await db.restoreFiles.count()).toBe(0)
+  })
+
+  it('preserves staging records owned by other restore operations', async () => {
+    await seed(await fixture())
+    const inspected = await inspectLifeLineArchive((await createLifeLineArchive()).blob)
+    const otherKey = 'restore/other/media-1'
+    await db.restoreFiles.put({key: otherKey, blob: new Blob(['other restore'])})
+    await restoreLifeLineArchive(inspected, 'replace')
+    expect(await db.restoreFiles.get(otherKey)).toBeDefined()
+    expect(await db.restoreFiles.count()).toBe(1)
+  })
+
+  it('validates JSON and only attaches originals available locally', async () => {
+    const {data} = await fixture()
+    const portable = {format: 'life-line-archive', version: 3, data}
+    expect(() => readPortableArchive({...portable, data: {...data, people: []}})).toThrow('missing Person')
+    await importArchive(readPortableArchive(portable), 'replace', true)
+    expect((await db.entries.get('memory-1'))?.mediaIds).toEqual([])
+    expect(await db.media.count()).toBe(0)
+    await seed(await fixture())
+    await importArchive(readPortableArchive(portable), 'replace', true)
+    expect((await db.entries.get('memory-1'))?.mediaIds).toEqual(['media-1'])
+  })
+
+  it('reuses a legacy local original without a hash during portable merge', async () => {
+    const original = await fixture()
+    original.media.contentHash = undefined
+    await seed(original)
+    const imported = readPortableArchive({
+      format: 'life-line-archive', version: 1,
+      data: {...original.data, entries: [{...original.data.entries[0], id: 'imported'}]},
+    })
+    await importArchive(imported, 'merge', true)
+    expect((await db.entries.get('imported'))?.mediaIds).toEqual(['media-1'])
+    expect(await db.media.count()).toBe(1)
     expect(await db.mediaFiles.count()).toBe(1)
   })
 

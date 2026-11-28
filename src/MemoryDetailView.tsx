@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { useModalFocus } from './modalFocus'
 import { dateLabel } from './date'
 import { suggestedPlaceForMemory } from './locationDomain'
 import { MemoryEditorView, type MemoryEditorViewProps } from './MemoryEditorView'
@@ -10,6 +11,7 @@ type MemoryDetailViewProps = Omit<MemoryEditorViewProps, 'isNew'> & { onAskPerio
 export function MemoryDetailView(props: MemoryDetailViewProps) {
   const [editing, setEditing] = useState(props.initialEditing ?? false)
   const { entry, data, onClose, onDelete, onPersist } = props
+  const modal = useModalFocus(editing ? '' : '.close', onClose)
   const [placeSuggestionHandled, setPlaceSuggestionHandled] = useState(false)
 
   if (editing) return <MemoryEditorView {...props} isNew={false}/>
@@ -23,8 +25,8 @@ export function MemoryDetailView(props: MemoryDetailViewProps) {
     : undefined
 
   return (
-    <div className="overlay">
-      <article className="editor memory-detail-view">
+    <div className="overlay" {...modal}>
+      <article className="editor memory-detail-view" role="dialog" aria-modal="true" aria-label="Memory detail">
         <div className="editor-head">
           <span className="eyebrow">MEMORY DETAIL</span>
           <button type="button" className="close" onClick={onClose} aria-label="Close memory">×</button>
@@ -50,7 +52,7 @@ export function MemoryDetailView(props: MemoryDetailViewProps) {
           </div>
         )}
         <MemoryMediaGallery entry={entry} media={data.media ?? []}/>
-        <MemoryAssistant entry={entry} data={data} onApply={next => (props.onAssistantApply ?? onPersist)(next)} onAddTag={props.onAdd.tag} onReviewDate={props.onReviewDate ? () => props.onReviewDate!(entry) : undefined}/>
+        <MemoryAssistant entry={entry} data={data} onApply={async next => { await (props.onAssistantApply ?? onPersist)(next) }} onAddTag={props.onAdd.tag} onReviewDate={props.onReviewDate ? () => props.onReviewDate!(entry) : undefined}/>
         <div className="editor-actions memory-detail-actions">
           <button type="button" className="danger" onClick={() => onDelete(entry)}>Delete</button>
           {props.onHistory && <button type="button" className="quiet" onClick={() => props.onHistory!(entry)}>History</button>}

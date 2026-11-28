@@ -4,7 +4,7 @@ import { changedMemoryFields, makeMemoryRevision, memorySnapshot, prepareRevisio
 import type { Entry, RevisionSource } from './types'
 import { requirePurgeConfirmation } from './recoveryDomain'
 
-export interface MemorySaveOptions { source?: RevisionSource; checkpointKey?: string; requireExisting?:boolean }
+export interface MemorySaveOptions { source?: RevisionSource; checkpointKey?: string; requireExisting?:boolean; expectedUpdatedAt?: string }
 export const EDITOR_CHECKPOINT_MS = 5 * 60 * 1000
 export function editorCheckpointKey(sessionId: string, startedAt: number, now = Date.now()) {
   return `${sessionId}:${Math.floor(Math.max(0, now - startedAt) / EDITOR_CHECKPOINT_MS)}`
@@ -19,6 +19,9 @@ async function saveInTransaction(entry: Entry, options: MemorySaveOptions) {
   if (before?.deletedAt !== undefined || entry.deletedAt !== undefined) throw new Error('Restore this memory in Recovery Center before editing it.')
   const changed = before ? changedMemoryFields(before, entry) : []
   if (before && !changed.length) return before
+  if (options.expectedUpdatedAt !== undefined && before?.updatedAt !== options.expectedUpdatedAt) {
+    throw new Error('This memory changed in another window. Your edits are still here. Copy them before reopening the memory.')
+  }
   const latest = before ? await db.memoryRevisions.where('[memoryId+createdAt]').between([entry.id, Dexie.minKey], [entry.id, Dexie.maxKey]).last() : undefined
   const timestamp = revisionTimestamp(before,latest)
   if (before && (!options.checkpointKey || latest?.checkpointKey !== options.checkpointKey)) {

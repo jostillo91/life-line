@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { useModalFocus } from './modalFocus'
 import { AttachmentPanel } from './AttachmentPanel'
 import { MemoryAssistant } from './MemoryAssistant'
 import { suggestedPlaceForMemory } from './locationDomain'
@@ -23,7 +24,7 @@ export interface MemoryEditorViewProps {
   entry: Entry
   data: Archive
   isNew: boolean
-  onPersist: (entry: Entry, close?: boolean, options?: MemorySaveOptions) => Promise<void>
+  onPersist: (entry: Entry, close?: boolean, options?: MemorySaveOptions) => Promise<Entry | void>
   onAssistantApply?: (entry: Entry) => Promise<void>
   onDelete: (entry: Entry) => void
   onClose: () => void
@@ -39,12 +40,14 @@ export interface MemoryEditorViewProps {
 
 export function MemoryEditorView({ entry, data, isNew, onPersist, onDelete, onClose, onAdd, onReviewDate, onHistory }: MemoryEditorViewProps) {
   const [draft, setDraft] = useState<Entry>(() => isNew ? recoverableDraft() ?? entry : entry)
+  const modal = useModalFocus('.title', () => void finish(onClose))
   const [saveState, setSaveState] = useState('Saved')
   const latest = useRef(draft)
   const initial = useRef(JSON.stringify(draft))
   const persist = useRef(onPersist)
   const finalized = useRef(false)
   const session = useRef({id:crypto.randomUUID(), startedAt:Date.now(), segment:0, source:'editor' as 'editor'|'assistantAccepted'})
+  const savedVersion = useRef(entry.updatedAt)
   const saveQueue = useRef<Promise<void>>(Promise.resolve())
 
   latest.current = draft
@@ -52,7 +55,12 @@ export function MemoryEditorView({ entry, data, isNew, onPersist, onDelete, onCl
   function saveDraft(close = false) {
     const value = latest.current
     const options: MemorySaveOptions = {source:session.current.source, checkpointKey:`${editorCheckpointKey(session.current.id, session.current.startedAt)}:${session.current.segment}`}
-    const pending = saveQueue.current.catch(() => {}).then(() => persist.current(value, close, options))
+    const pending = saveQueue.current.catch(() => {}).then(async () => {
+      const saved = await persist.current(value, close, {
+        ...options, expectedUpdatedAt: isNew ? undefined : savedVersion.current,
+      })
+      if (saved) savedVersion.current = saved.updatedAt
+    })
     saveQueue.current = pending
     return pending
   }
@@ -65,7 +73,7 @@ export function MemoryEditorView({ entry, data, isNew, onPersist, onDelete, onCl
       if (!isNew) await saveDraft()
       else if (latest.current.title.trim()) localStorage.setItem(recoverableDraftKey, JSON.stringify(latest.current))
       action()
-    } catch { finalized.current = false; setSaveState('Save failed — please try again') }
+    } catch (error) { finalized.current = false; setSaveState(saveErrorMessage(error)) }
   }
 
   useEffect(() => {
@@ -79,7 +87,7 @@ export function MemoryEditorView({ entry, data, isNew, onPersist, onDelete, onCl
         if (isNew) localStorage.setItem(recoverableDraftKey, JSON.stringify(latest.current))
         else await saveDraft()
         setSaveState('Saved')
-      } catch { setSaveState('Save failed — please try again') }
+      } catch (error) { setSaveState(saveErrorMessage(error)) }
     }, 650)
 
     return () => clearTimeout(timer)
@@ -119,9 +127,12 @@ export function MemoryEditorView({ entry, data, isNew, onPersist, onDelete, onCl
     : undefined
 
   return (
-    <div className="overlay">
+    <div className="overlay" {...modal}>
       <form
         className="editor"
+        role="dialog"
+        aria-modal="true"
+        aria-label={isNew ? 'New memory' : 'Edit memory'}
         onSubmit={async event => {
           event.preventDefault()
           if (draft.title.trim()) {
@@ -129,20 +140,19 @@ export function MemoryEditorView({ entry, data, isNew, onPersist, onDelete, onCl
             try {
               await saveDraft(true)
               clearRecoverableDraft()
-            } catch {
+            } catch (error) {
               finalized.current = false
-              setSaveState('Save failed — please try again')
+              setSaveState(saveErrorMessage(error))
             }
           }
         }}
       >
         <div className="editor-head">
-          <span className="eyebrow">{isNew ? 'NEW MEMORY' : 'EDIT MEMORY'} · <b>{saveState}</b></span>
+          <span className="eyebrow">{isNew ? 'NEW MEMORY' : 'EDIT MEMORY'} · <b aria-live="polite">{saveState}</b></span>
           <button type="button" className="close" onClick={() => void finish(onClose)} aria-label="Close editor">×</button>
         </div>
         <input
           className="title"
-          autoFocus
           value={draft.title}
           placeholder="Give this moment a title"
           onChange={event => updateDraft({ title: event.target.value })}
@@ -221,6 +231,10 @@ export function MemoryEditorView({ entry, data, isNew, onPersist, onDelete, onCl
       </form>
     </div>
   )
+}
+
+function saveErrorMessage(error: unknown) {
+  return error instanceof Error ? error.message : 'Save failed. Please try again.'
 }
 
 function EventDateFields({ eventDate, onChange }: {

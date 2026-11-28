@@ -7,7 +7,7 @@ const root=resolve('dist')
 const base=JSON.parse(readFileSync(resolve(root,'manifest.webmanifest'),'utf8')).scope
 const port=Number(process.env.PORT || 4177)
 const mime={'.html':'text/html','.js':'text/javascript','.css':'text/css','.webmanifest':'application/manifest+json','.svg':'image/svg+xml','.png':'image/png','.woff2':'font/woff2'}
-createServer((request,response)=>{
+const server=createServer((request,response)=>{
   if(!['GET','HEAD'].includes(request.method)){response.writeHead(405);response.end();return}
   try {
     const path=decodeURIComponent(new URL(request.url,'http://localhost').pathname)
@@ -18,4 +18,4 @@ createServer((request,response)=>{
     response.writeHead(200,{'Content-Type':mime[extname(file)] || 'application/octet-stream','Cache-Control':'no-cache'})
     response.end(request.method==='HEAD' ? undefined : readFileSync(file))
   } catch {response.writeHead(404,{'Content-Type':'text/plain'});response.end('Not found')}
-}).listen(port,'127.0.0.1',()=>console.log(`Strict Pages preview: http://127.0.0.1:${port}${base}`))
+}).listen(port,'127.0.0.1',()=>console.log(`Strict Pages preview: http://127.0.0.1:${server.address().port}${base}`))
