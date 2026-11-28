@@ -83,10 +83,15 @@ export function QuickCaptureView({draftKey,birthDate,onSave,onClose,onOpenEditor
           <fieldset disabled={saving}><label>Optional title<input value={draft.title} placeholder="Untitled memory" onChange={event => update({title:event.target.value})}/></label>
             <p className="capture-date-label">Date: {draft.eventDate.precision === 'unknown' ? 'Date unknown' : captureDateError(draft.eventDate) ? 'Optional date not set yet' : dateLabel(draft.eventDate)}{draft.eventDate.precision === 'unknown' ? '' : ` · ${draft.eventDate.confidence}`}</p>
             <div className="capture-date-actions" role="group" aria-label="Optional memory date">{([['unknown','Unknown'],['today','Today'],['yesterday','Yesterday'],['year','This year'],['approximate','Approximate…'],...(birthDate ? [['age','About my age…']] : [])] as Array<[Parameters<typeof fastCaptureDate>[0],string]>).map(([choice,label]) => <button className="quiet" type="button" key={choice} onClick={() => update({eventDate:fastCaptureDate(choice)})}>{label}</button>)}</div>
+            <label>Choose a date<input type="date"
+              value={draft.eventDate.precision === 'exact' ? draft.eventDate.start ?? '' : ''}
+              onChange={event => update({eventDate: event.target.value
+                ? {precision: 'exact', confidence: 'confirmed', start: event.target.value}
+                : fastCaptureDate('unknown')})}/></label>
             {draft.eventDate.precision === 'approximate' && <label>Approximate year<input type="number" min="1000" max="9999" value={draft.eventDate.start ?? ''} placeholder="e.g. 2012" onChange={event => update({eventDate:{precision:'approximate',confidence:'approximate',start:event.target.value || undefined}})}/></label>}
             {draft.eventDate.precision === 'age' && <label>I was about this age<input type="number" min="0" value={draft.eventDate.age ?? ''} placeholder="e.g. 12" onChange={event => update({eventDate:{precision:'age',confidence:'approximate',age:event.target.value ? Number(event.target.value) : undefined}})}/><p>No exact date is inferred from an approximate age.</p></label>}
           </fieldset>
-          <AttachmentPanel compact disabled={saving} mediaIds={draft.mediaIds} onChange={ids => update({mediaIds:ids})} onBusyChange={setAddingFiles}/>
+          <AttachmentPanel compact disabled={saving} mediaIds={draft.mediaIds} onChange={ids => update({mediaIds:ids})} onBusyChange={setAddingFiles} onUsePhotoDate={eventDate => update({eventDate})}/>
         </details>
         {error && <p className="capture-error" role="alert">{error}</p>}
         <div className="capture-footer"><small>{QUICK_CAPTURE_SHORTCUT} to open · Ctrl/Cmd + Enter to save</small><div><button type="button" className="quiet" disabled={busy} onClick={close}>Close</button><button className="primary" disabled={busy || !hasCaptureContent(draft)}>{saving ? 'Saving…' : 'Save capture'}</button></div></div>
